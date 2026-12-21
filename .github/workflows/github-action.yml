@@ -6,6 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
 jobs:
   # ---------------------------------------------------------------------------
   # Job 1: Unit Test + Lint + Build
@@ -101,28 +109,77 @@ jobs:
           SEED_SUPER_ADMIN_PASSWORD: SuperAdmin@Test123
 
   # ---------------------------------------------------------------------------
-  # Job 3: Deploy ke VPS
-  # Hanya jalan kalau unit test DAN integration test keduanya pass
+  # Job 3: Build image + push ke GHCR
+  # Hanya jalan kalau unit test DAN integration test keduanya pass.
+  # Server tidak pernah menerima source code, hanya menarik image jadi.
   # ---------------------------------------------------------------------------
-  deploy:
+  build-and-push:
     needs: [test, integration-test]
     runs-on: ubuntu-latest
-    environment: Production
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    outputs:
+      image_tag: ${{ steps.meta.outputs.version }}
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Remove unnecessary files
-        run: rm -rf .git node_modules
+      - uses: docker/setup-buildx-action@v3
 
-      - name: Send files to server
-        uses: appleboy/scp-action@v1
+      - name: Login ke GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Metadata image
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=short,prefix=sha-
+
+      - name: Build & push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------------------------
+  # Job 4: Deploy ke server
+  # Server menarik image dari GHCR, menjalankan migrasi, lalu deploy stack
+  # "console" lewat /opt/agilix/infra/console/deploy.sh (repo agilix-infra).
+  # ---------------------------------------------------------------------------
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: Production
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: deploy-console
+      cancel-in-progress: false
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
+          GHCR_PAT: ${{ secrets.GHCR_DEPLOY_TOKEN }}
+          ACTOR: ${{ github.actor }}
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           port: ${{ secrets.SERVER_PORT }}
           key: ${{ secrets.SERVER_SSH_KEY }}
-          source: '.'
-          target: /home/agilix-data-tier/console-prod
-          overwrite: true
+          envs: IMAGE,GHCR_PAT,ACTOR
+          command_timeout: 15m
+          script: |
+            set -e
+            echo "$GHCR_PAT" | docker login ghcr.io -u "$ACTOR" --password-stdin
+            /opt/agilix/infra/console/deploy.sh "$IMAGE"
