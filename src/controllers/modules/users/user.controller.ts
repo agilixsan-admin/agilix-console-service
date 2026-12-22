@@ -23,6 +23,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { BaseController } from '../../base-controller';
 import { UserService } from '../../../service/modules/users/user.service';
+import { IssuedInvitation } from '../../../service/modules/users/user-invitation.service';
 import { CreateUserDto } from '../../../dto/user/create-user.dto';
 import { UpdateUserDto } from '../../../dto/user/update-user.dto';
 import { ListUsersQueryDto } from '../../../dto/user/list-users-query.dto';
@@ -84,6 +85,26 @@ export class UserController extends BaseController {
   ): Promise<ApiResponse<User>> {
     const user = await this.userService.create(dto, actor.id);
     return this.success(user, 'User created successfully');
+  }
+
+  @ApiOperation({ summary: 'Kirim ulang email undangan set password' })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @SwaggerResponse({ status: 200, description: 'Invitation sent' })
+  @SwaggerResponse({
+    status: 400,
+    description: 'User has already set a password',
+  })
+  @SwaggerResponse({ status: 404, description: 'User not found' })
+  @SwaggerResponse({ status: 429, description: 'Too many requests' })
+  @Post(':id/resend-invitation')
+  @Throttle({ strict: { ttl: 60_000, limit: 5 } })
+  @HttpCode(HttpStatus.OK)
+  async resendInvitation(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() actor: User,
+  ): Promise<ApiResponse<IssuedInvitation>> {
+    const result = await this.userService.resendInvitation(id, actor.id);
+    return this.success(result, 'Invitation sent');
   }
 
   @ApiOperation({ summary: 'Update user' })

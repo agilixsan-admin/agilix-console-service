@@ -1,10 +1,16 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import * as bcrypt from 'bcrypt';
 import { UserService } from '../../src/service/modules/users/user.service';
 import { UserRepository } from '../../src/repositories/modules/user.repository';
 import { AuditLogService } from '../../src/service/modules/audit-logs/audit-log.service';
+import { UserInvitationService } from '../../src/service/modules/users/user-invitation.service';
+import { AuditAction } from '../../src/types/enums/audit-action.enum';
 import { CreateUserDto } from '../../src/dto/user/create-user.dto';
 import { UpdateUserDto } from '../../src/dto/user/update-user.dto';
 import { ListUsersQueryDto } from '../../src/dto/user/list-users-query.dto';
@@ -22,6 +28,7 @@ import {
   buildUser,
   mockAuditLogService,
   mockConfigService,
+  mockUserInvitationService,
   mockUserRepository,
 } from '../config/functionUnitTest';
 
@@ -33,6 +40,7 @@ describe('UserService', () => {
   let service: UserService;
   let repository: ReturnType<typeof mockUserRepository>;
   let auditLogService: ReturnType<typeof mockAuditLogService>;
+  let invitationService: ReturnType<typeof mockUserInvitationService>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -50,6 +58,10 @@ describe('UserService', () => {
           provide: AuditLogService,
           useFactory: mockAuditLogService,
         },
+        {
+          provide: UserInvitationService,
+          useFactory: mockUserInvitationService,
+        },
       ],
     }).compile();
 
@@ -57,6 +69,7 @@ describe('UserService', () => {
     repository = module.get(UserRepository);
     auditLogService = module.get(AuditLogService);
     auditLogService.log.mockResolvedValue(undefined);
+    invitationService = module.get(UserInvitationService);
   });
 
   afterEach(() => {
@@ -171,10 +184,51 @@ describe('UserService', () => {
       expect(createArg.passwordHash).not.toBe(createDto.password);
 
       const isValid = await bcrypt.compare(
-        createDto.password,
+        TEST_PASSWORD_PLAIN,
         createArg.passwordHash,
       );
       expect(isValid).toBe(true);
+    });
+
+    it('dengan password: set passwordSetAt dan tidak mengirim undangan', async () => {
+      repository.findByEmail.mockResolvedValue(null);
+      repository.create.mockResolvedValue(buildUser());
+
+      await service.create(createDto, TEST_USER_ID_2);
+
+      const [createArg] = repository.create.mock.calls[0] as [Partial<User>];
+      expect(createArg.passwordSetAt).toBeInstanceOf(Date);
+      expect(invitationService.issue).not.toHaveBeenCalled();
+    });
+
+    it('tanpa password: passwordSetAt null, password acak, dan undangan dikirim', async () => {
+      const { password: _omit, ...inviteDto } = createDto;
+      void _omit;
+      const savedUser = buildUser({ passwordSetAt: null });
+      repository.findByEmail.mockResolvedValue(null);
+      repository.create.mockResolvedValue(savedUser);
+
+      const result = await service.create(inviteDto, TEST_USER_ID_2);
+
+      const [createArg] = repository.create.mock.calls[0] as [Partial<User>];
+      expect(createArg.passwordSetAt).toBeNull();
+      expect(createArg.passwordHash).toMatch(/^\$2[aby]\$/);
+      expect(createArg.isActive).toBe(true);
+      expect(invitationService.issue).toHaveBeenCalledWith(savedUser);
+      expect(result.passwordSetAt).toBeNull();
+    });
+
+    it('tanpa password: user tetap dibuat walau pengiriman undangan gagal', async () => {
+      const { password: _omit, ...inviteDto } = createDto;
+      void _omit;
+      const savedUser = buildUser({ passwordSetAt: null });
+      repository.findByEmail.mockResolvedValue(null);
+      repository.create.mockResolvedValue(savedUser);
+      invitationService.issue.mockRejectedValue(new Error('redis down'));
+
+      await expect(service.create(inviteDto, TEST_USER_ID_2)).resolves.toBe(
+        savedUser,
+      );
     });
 
     it('harus throw ConflictException jika email sudah dipakai', async () => {
@@ -214,6 +268,56 @@ describe('UserService', () => {
       const result = await service.create(createDto, TEST_USER_ID_2);
 
       expect(result).toEqual(savedUser);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // resendInvitation
+  // -------------------------------------------------------------------------
+
+  describe('resendInvitation', () => {
+    it('harus throw NotFoundException jika user tidak ada', async () => {
+      repository.findById.mockResolvedValue(null);
+
+      await expect(
+        service.resendInvitation(TEST_USER_ID_NONEXISTENT, TEST_USER_ID_2),
+      ).rejects.toThrow(NotFoundException);
+      expect(invitationService.issue).not.toHaveBeenCalled();
+    });
+
+    it('harus throw BadRequestException jika user sudah mengatur password', async () => {
+      repository.findById.mockResolvedValue(
+        buildUser({ passwordSetAt: new Date() }),
+      );
+
+      await expect(
+        service.resendInvitation(TEST_USER_ID, TEST_USER_ID_2),
+      ).rejects.toThrow(
+        new BadRequestException('User has already set a password'),
+      );
+      expect(invitationService.issue).not.toHaveBeenCalled();
+    });
+
+    it('harus menerbitkan undangan baru, audit log, dan mengembalikan expiresAt', async () => {
+      const user = buildUser({ passwordSetAt: null });
+      const expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
+      repository.findById.mockResolvedValue(user);
+      invitationService.issue.mockResolvedValue({ expiresAt });
+
+      const result = await service.resendInvitation(
+        TEST_USER_ID,
+        TEST_USER_ID_2,
+      );
+
+      expect(invitationService.issue).toHaveBeenCalledWith(user);
+      expect(auditLogService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: TEST_USER_ID_2,
+          action: AuditAction.USER_INVITATION_RESENT,
+          targetId: TEST_USER_ID,
+        }),
+      );
+      expect(result).toEqual({ expiresAt });
     });
   });
 

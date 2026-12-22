@@ -48,6 +48,7 @@ export function buildUser(overrides: Partial<User> = {}): User {
   user.role = UserRole.FINANCE_ADMIN;
   user.isActive = true;
   user.lastLoginAt = null;
+  user.passwordSetAt = TEST_CREATED_AT;
   user.createdAt = TEST_CREATED_AT;
   user.updatedAt = TEST_UPDATED_AT;
   user.deletedAt = null;
@@ -457,5 +458,26 @@ export function mockEmailQueue() {
 export function mockInvoicePdfService() {
   return {
     generate: jest.fn().mockResolvedValue(Buffer.from('mock-pdf-content')),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Mock: UserInvitationService / UserInvitationRepository
+// ---------------------------------------------------------------------------
+
+export function mockUserInvitationService() {
+  return {
+    issue: jest.fn(),
+    verify: jest.fn(),
+    setPassword: jest.fn(),
+  };
+}
+
+export function mockUserInvitationRepository() {
+  return {
+    create: jest.fn(),
+    findByTokenHash: jest.fn(),
+    invalidateUnusedByUserId: jest.fn().mockResolvedValue(undefined),
+    redeem: jest.fn(),
   };
 }

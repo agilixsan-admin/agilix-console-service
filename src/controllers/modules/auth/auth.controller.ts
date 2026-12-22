@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import {
   ApiResponse as SwaggerResponse,
   ApiBearerAuth,
   ApiBody,
+  ApiQuery,
 } from '@nestjs/swagger';
 import { Request } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -26,6 +28,11 @@ import {
 import { LoginDto } from '../../../dto/auth/login.dto';
 import { RefreshTokenDto } from '../../../dto/auth/refresh-token.dto';
 import { ResetPasswordDto } from '../../../dto/auth/reset-password.dto';
+import { SetPasswordDto } from '../../../dto/auth/set-password.dto';
+import {
+  InvitationInfo,
+  UserInvitationService,
+} from '../../../service/modules/users/user-invitation.service';
 import { JwtAuthGuard } from '../../../guards/jwt-auth.guard';
 import { CurrentUser } from '../../../decorators/current-user.decorator';
 import { User } from '../../../models/user.model';
@@ -34,7 +41,10 @@ import { ApiResponse } from '../../../types/response.types';
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController extends BaseController {
-  constructor(private readonly authService: AuthService) {
+  constructor(
+    private readonly authService: AuthService,
+    private readonly userInvitationService: UserInvitationService,
+  ) {
     super();
   }
 
@@ -106,6 +116,57 @@ export class AuthController extends BaseController {
       req.userAgent,
     );
     return this.noContent('Password reset successfully');
+  }
+
+  /**
+   * Public — validasi token undangan sebelum menampilkan form set password.
+   */
+  @ApiOperation({ summary: 'Cek token undangan user (public)' })
+  @ApiQuery({ name: 'token', type: 'string', required: true })
+  @SwaggerResponse({ status: 200, description: 'Invitation is valid' })
+  @SwaggerResponse({
+    status: 400,
+    description: 'Invitation link is invalid or has expired',
+  })
+  @SwaggerResponse({ status: 429, description: 'Too many requests' })
+  @Get('invitation')
+  @Throttle({ auth: { ttl: 60_000, limit: 10 } })
+  @HttpCode(HttpStatus.OK)
+  async verifyInvitation(
+    @Query('token') token: string,
+  ): Promise<ApiResponse<InvitationInfo>> {
+    const result = await this.userInvitationService.verify(token);
+    return this.success(result, 'Invitation is valid');
+  }
+
+  /**
+   * Public — set password pertama kali memakai token undangan (sekali pakai).
+   */
+  @ApiOperation({ summary: 'Set password via token undangan (public)' })
+  @ApiBody({ type: SetPasswordDto })
+  @SwaggerResponse({
+    status: 200,
+    description: 'Password has been set successfully',
+  })
+  @SwaggerResponse({
+    status: 400,
+    description: 'Invitation link is invalid or has expired',
+  })
+  @SwaggerResponse({ status: 429, description: 'Too many requests' })
+  @Post('set-password')
+  @Throttle({ auth: { ttl: 60_000, limit: 10 } })
+  @HttpCode(HttpStatus.OK)
+  async setPassword(
+    @Body() dto: SetPasswordDto,
+    @Req() req: Request & { ipAddress?: string; userAgent?: string },
+  ): Promise<ApiResponse<void>> {
+    await this.userInvitationService.setPassword(
+      dto.token,
+      dto.password,
+      req.ipAddress,
+      req.userAgent,
+    );
+    return this.noContent('Password has been set successfully');
   }
 
   @ApiOperation({ summary: 'Logout dan blacklist refresh token' })

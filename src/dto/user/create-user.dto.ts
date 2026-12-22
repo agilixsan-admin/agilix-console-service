@@ -2,12 +2,13 @@ import {
   IsEmail,
   IsEnum,
   IsNotEmpty,
+  IsOptional,
   IsString,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { UserRole } from '../../types/enums/user-role.enum';
 import { trim, trimLower } from '../../utils/transform.util';
 
@@ -34,18 +35,23 @@ export class CreateUserDto {
   @Transform(({ value }) => trimLower(value))
   email: string;
 
-  @ApiProperty({
-    description: 'Password (minimum 8 characters)',
+  @ApiPropertyOptional({
+    description:
+      'Password (minimum 8 characters). Jika dikosongkan, user menerima email undangan untuk mengatur password sendiri.',
     example: 'Password123!',
     minLength: 8,
     maxLength: 128,
   })
-  @IsNotEmpty({ message: 'password is required' })
+  @IsOptional()
   @IsString({ message: 'password must be a string' })
   @MinLength(8, { message: 'password must be at least 8 characters' })
   @MaxLength(128, { message: 'password must not exceed 128 characters' })
-  @Transform(({ value }) => trim(value))
-  password: string;
+  // String kosong diperlakukan sama dengan tidak diisi (alur undangan)
+  @Transform(({ value }) => {
+    const trimmed = trim(value);
+    return trimmed === '' ? undefined : trimmed;
+  })
+  password?: string;
 
   @ApiProperty({
     description: 'User role',
