@@ -36,6 +36,9 @@ describe('TenantService', () => {
   let repository: ReturnType<typeof mockTenantRepository>;
   let auditLogService: ReturnType<typeof mockAuditLogService>;
   let eventPublisher: ReturnType<typeof mockEventPublisherService>;
+  let webhookDispatcher: ReturnType<typeof mockWebhookDispatcherService>;
+  let emailTemplateRepository: ReturnType<typeof mockEmailTemplateRepository>;
+  let emailQueue: ReturnType<typeof mockEmailQueue>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -67,6 +70,9 @@ describe('TenantService', () => {
     repository = module.get(TenantRepository);
     auditLogService = module.get(AuditLogService);
     eventPublisher = module.get(EventPublisherService);
+    webhookDispatcher = module.get(WebhookDispatcherService);
+    emailTemplateRepository = module.get(EmailTemplateRepository);
+    emailQueue = module.get(getQueueToken(EMAIL_NOTIFICATION_QUEUE));
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -131,6 +137,81 @@ describe('TenantService', () => {
       expect(auditLogService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: AuditAction.TENANT_CREATED }),
       );
+      expect(result).toEqual(tenant);
+    });
+
+    it('harus menunggu webhook tenant.created dan menyertakan link setup password Saji di email', async () => {
+      const tenant = buildTenant();
+      repository.create.mockResolvedValue(tenant);
+      const setupUrl =
+        'https://pos.example.com/auth/set-password?token=abc&x=1"<b>';
+      webhookDispatcher.dispatchAndRead.mockResolvedValue({
+        ownerSetupUrl: setupUrl,
+        expiresAt: '2026-12-25T07:30:00.000Z',
+      });
+
+      const result = await service.create(createDto, TEST_USER_ID);
+
+      expect(webhookDispatcher.dispatchAndRead).toHaveBeenCalledWith(
+        expect.any(Object),
+        'tenant.created',
+        expect.objectContaining({ tenantId: tenant.id }),
+      );
+      expect(webhookDispatcher.dispatch).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'tenant.created',
+        expect.anything(),
+      );
+
+      const [slug, vars] = emailTemplateRepository.render.mock.calls[0] as [
+        string,
+        Record<string, string>,
+      ];
+      expect(slug).toBe('welcome');
+      const section = vars.posSetupSection;
+      expect(section).toContain('Atur Password Saji');
+      expect(section).toContain(
+        'https://pos.example.com/auth/set-password?token=abc&amp;x=1&quot;&lt;b&gt;',
+      );
+      expect(section).not.toContain(setupUrl);
+      expect(section).toContain('25 Desember 2026 pukul 14.30 WIB');
+      expect(emailQueue.add).toHaveBeenCalled();
+      expect(result).toEqual(tenant);
+    });
+
+    it('harus mengabaikan ownerSetupUrl yang bukan http(s)', async () => {
+      repository.create.mockResolvedValue(buildTenant());
+      webhookDispatcher.dispatchAndRead.mockResolvedValue({
+        ownerSetupUrl: 'javascript:alert(1)',
+        expiresAt: 'bukan-tanggal',
+      });
+
+      await service.create(createDto, TEST_USER_ID);
+
+      const vars = (
+        emailTemplateRepository.render.mock.calls[0] as [
+          string,
+          Record<string, string>,
+        ]
+      )[1];
+      expect(vars.posSetupSection).toBe('');
+    });
+
+    it('harus tetap membuat tenant tanpa link setup jika webhook gagal (null)', async () => {
+      const tenant = buildTenant();
+      repository.create.mockResolvedValue(tenant);
+      webhookDispatcher.dispatchAndRead.mockResolvedValue(null);
+
+      const result = await service.create(createDto, TEST_USER_ID);
+
+      const vars = (
+        emailTemplateRepository.render.mock.calls[0] as [
+          string,
+          Record<string, string>,
+        ]
+      )[1];
+      expect(vars.posSetupSection).toBe('');
+      expect(emailQueue.add).toHaveBeenCalled();
       expect(result).toEqual(tenant);
     });
 

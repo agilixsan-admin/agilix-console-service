@@ -27,6 +27,43 @@ import {
 } from '../../../queues/jobs/email-notification.job';
 import { WebhookDispatcherService } from '../webhook-dispatcher.service';
 
+interface PosOwnerSetup {
+  url: string;
+  expiresAt?: Date;
+}
+
+/**
+ * Escape HTML untuk teks & atribut. `$` juga di-encode karena
+ * EmailTemplateRepository.render memakai String.replaceAll, yang
+ * menginterpretasikan pola `$&`, `$'`, dll. pada string pengganti.
+ */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\$/g, '&#36;');
+}
+
+/** Contoh: "25 Desember 2026 pukul 14.30" (zona Asia/Jakarta). */
+function formatJakartaDateTime(date: Date): string {
+  const datePart = date.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Jakarta',
+  });
+  const timePart = date.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Jakarta',
+  });
+  return `${datePart} pukul ${timePart}`;
+}
+
 @Injectable()
 export class TenantService {
   private readonly logger = new Logger(TenantService.name);
@@ -99,7 +136,10 @@ export class TenantService {
       status: tenant.status,
     });
 
-    void this.webhookDispatcher.dispatch(
+    // Ditunggu (bukan fire-and-forget) karena POS mengembalikan link setup
+    // password owner yang perlu disertakan di email selamat datang.
+    // dispatchAndRead tidak pernah throw — kegagalan menghasilkan null.
+    const webhookResponse = await this.webhookDispatcher.dispatchAndRead(
       { url: tenant.erpWebhookUrl ?? '', apiKey: tenant.erpWebhookKey ?? '' },
       'tenant.created',
       {
@@ -114,13 +154,76 @@ export class TenantService {
       },
     );
 
-    await this.sendWelcomeEmail(tenant);
+    await this.sendWelcomeEmail(
+      tenant,
+      this.extractPosOwnerSetup(webhookResponse),
+    );
 
     return tenant;
   }
 
-  private async sendWelcomeEmail(tenant: Tenant): Promise<void> {
+  /**
+   * Ambil link setup password owner dari respons webhook POS `tenant.created`.
+   * URL hanya diterima jika http(s); expiresAt hanya jika tanggal valid.
+   */
+  private extractPosOwnerSetup(
+    response: Record<string, unknown> | null,
+  ): PosOwnerSetup | undefined {
+    if (!response) return undefined;
+
+    const rawUrl = response.ownerSetupUrl;
+    if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl.trim())) {
+      return undefined;
+    }
+
+    let expiresAt: Date | undefined;
+    const rawExpiresAt = response.expiresAt;
+    if (typeof rawExpiresAt === 'string' || typeof rawExpiresAt === 'number') {
+      const parsed = new Date(rawExpiresAt);
+      if (!Number.isNaN(parsed.getTime())) expiresAt = parsed;
+    }
+
+    return { url: rawUrl.trim(), expiresAt };
+  }
+
+  private buildPosSetupSection(setup?: PosOwnerSetup): string {
+    if (!setup) return '';
+
+    const safeUrl = escapeHtml(setup.url);
+    const expiryText = setup.expiresAt
+      ? ` Link ini berlaku sampai <strong>${escapeHtml(
+          formatJakartaDateTime(setup.expiresAt),
+        )} WIB</strong>.`
+      : '';
+
+    return `<h2>Akses Aplikasi Kasir (Saji)</h2>
+          <p>Sebelum mulai menggunakan aplikasi kasir <strong>Saji</strong>, silakan atur password akun pemilik Anda terlebih dahulu melalui tombol di bawah ini.${expiryText}</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;">
+            <tr><td align="center">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr><td align="center" bgcolor="#1A3A5C" style="border-radius:6px;background-color:#1A3A5C;">
+                  <a href="${safeUrl}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 28px;font-family:'Nunito Sans',Helvetica,Arial,sans-serif;font-size:15px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:6px;border:1px solid #1A3A5C;">Atur Password Saji</a>
+                </td></tr>
+              </table>
+            </td></tr>
+          </table>
+          <p style="font-size:12px;color:#A8AAAF;">Jika tombol di atas tidak berfungsi, salin dan buka link berikut di browser Anda:<br /><a href="${safeUrl}" target="_blank" rel="noopener" style="color:#1A3A5C;word-break:break-all;">${safeUrl}</a></p>
+          <hr class="divider" />
+          `;
+  }
+
+  private async sendWelcomeEmail(
+    tenant: Tenant,
+    setup?: PosOwnerSetup,
+  ): Promise<void> {
     try {
+      const posSetupSection = this.buildPosSetupSection(setup);
+      if (!posSetupSection) {
+        this.logger.warn(
+          `Welcome email for tenant ${tenant.id} sent without POS setup link`,
+        );
+      }
+
       const expiryDate = new Date(tenant.expiryDate).toLocaleDateString(
         'id-ID',
         { day: 'numeric', month: 'long', year: 'numeric' },
@@ -134,6 +237,7 @@ export class TenantService {
           planType: tenant.planType,
           outletCount: String(tenant.outletCount),
           expiryDate,
+          posSetupSection,
         },
       );
 
