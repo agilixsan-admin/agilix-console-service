@@ -245,6 +245,26 @@ describe('UserService', () => {
       expect(repository.create).not.toHaveBeenCalled();
     });
 
+    it('harus throw ConflictException (bukan 500) jika insert bentrok unique email', async () => {
+      repository.findByEmail.mockResolvedValue(null);
+      repository.create.mockRejectedValue(
+        Object.assign(new Error('duplicate key value'), { code: '23505' }),
+      );
+
+      await expect(service.create(createDto, TEST_USER_ID_2)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('harus meneruskan error database lain apa adanya', async () => {
+      repository.findByEmail.mockResolvedValue(null);
+      repository.create.mockRejectedValue(new Error('connection lost'));
+
+      await expect(service.create(createDto, TEST_USER_ID_2)).rejects.toThrow(
+        'connection lost',
+      );
+    });
+
     it('harus set isActive=true untuk user baru', async () => {
       repository.findByEmail.mockResolvedValue(null);
       repository.create.mockResolvedValue(buildUser());

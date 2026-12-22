@@ -69,14 +69,25 @@ export class UserService {
       saltRounds,
     );
 
-    const user = await this.userRepository.create({
-      fullName: dto.fullName,
-      email: dto.email,
-      passwordHash,
-      role: dto.role,
-      isActive: true,
-      passwordSetAt: isInvitation ? null : new Date(),
-    });
+    let user: User;
+    try {
+      user = await this.userRepository.create({
+        fullName: dto.fullName,
+        email: dto.email,
+        passwordHash,
+        role: dto.role,
+        isActive: true,
+        passwordSetAt: isInvitation ? null : new Date(),
+      });
+    } catch (error) {
+      // Dua request bersamaan dengan email sama → unique violation (23505)
+      if ((error as { code?: string })?.code === '23505') {
+        throw new ConflictException(
+          `A user with email "${dto.email}" already exists`,
+        );
+      }
+      throw error;
+    }
 
     await this.auditLogService.log({
       actorId,

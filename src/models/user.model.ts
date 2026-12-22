@@ -10,6 +10,10 @@ import {
 import { UserRole } from '../types/enums/user-role.enum';
 @Entity('users')
 @Index('idx_users_email', ['email'])
+@Index('uq_users_email_not_deleted', ['email'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 @Index('idx_users_role', ['role'])
 @Index('idx_users_is_active', ['isActive'])
 export class User {
@@ -21,7 +25,6 @@ export class User {
     name: 'email',
     type: 'varchar',
     length: 255,
-    unique: true,
   })
   email: string;
   @Column({
