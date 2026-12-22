@@ -146,6 +146,31 @@ export class TenantController extends BaseController {
     return this.success(tenant, 'Tenant unlocked successfully');
   }
 
+  @ApiOperation({
+    summary: 'Kirim ulang link setup password owner Saji (POS)',
+  })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @SwaggerResponse({ status: 200, description: 'POS setup link sent' })
+  @SwaggerResponse({
+    status: 400,
+    description:
+      'Owner sudah mengatur password Saji / tenant terkunci / webhook belum dikonfigurasi',
+  })
+  @SwaggerResponse({ status: 404, description: 'Tenant not found' })
+  @SwaggerResponse({ status: 429, description: 'Too many requests' })
+  @SwaggerResponse({ status: 502, description: 'Saji tidak dapat dihubungi' })
+  @Post(':id/resend-pos-setup')
+  @Roles(UserRole.SUPER_ADMIN)
+  @Throttle({ strict: { ttl: 60_000, limit: 5 } })
+  @HttpCode(HttpStatus.OK)
+  async resendPosSetup(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() actor: User,
+  ) {
+    const result = await this.tenantService.resendPosSetup(id, actor.id);
+    return this.success(result, 'POS setup link sent');
+  }
+
   @ApiOperation({ summary: 'Soft delete tenant' })
   @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
   @SwaggerResponse({

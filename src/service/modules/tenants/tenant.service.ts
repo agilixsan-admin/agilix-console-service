@@ -1,6 +1,8 @@
 import {
+  BadGatewayException,
   BadRequestException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
@@ -25,12 +27,23 @@ import {
   EMAIL_NOTIFICATION_JOB,
   EmailNotificationJobPayload,
 } from '../../../queues/jobs/email-notification.job';
-import { WebhookDispatcherService } from '../webhook-dispatcher.service';
+import {
+  WebhookDispatchResult,
+  WebhookDispatcherService,
+} from '../webhook-dispatcher.service';
 import { escapeHtml, formatJakartaDateTime } from '../../../utils/email.util';
 
 interface PosOwnerSetup {
   url: string;
   expiresAt?: Date;
+}
+
+export const POS_OWNER_SETUP_TEMPLATE_SLUG = 'pos-owner-setup';
+export const POS_OWNER_PASSWORD_ALREADY_SET_MESSAGE =
+  'Owner sudah mengatur password Saji';
+
+export interface ResentPosSetup {
+  expiresAt: Date;
 }
 
 @Injectable()
@@ -129,6 +142,138 @@ export class TenantService {
     );
 
     return tenant;
+  }
+
+  /**
+   * Kirim ulang link setup password owner Saji: minta POS menerbitkan link
+   * baru (link lama dibatalkan oleh POS) lalu email link tersebut ke owner.
+   */
+  async resendPosSetup(id: string, actorId: string): Promise<ResentPosSetup> {
+    const tenant = await this.findById(id);
+
+    if (tenant.status === TenantStatus.LOCKED) {
+      throw new BadRequestException(
+        'Tenant sedang terkunci. Buka kunci tenant terlebih dahulu.',
+      );
+    }
+    if (!tenant.erpWebhookUrl || !tenant.erpWebhookKey) {
+      throw new BadRequestException(
+        'Tenant belum memiliki konfigurasi webhook Saji (URL / API key)',
+      );
+    }
+
+    const result = await this.webhookDispatcher.dispatchWithResult(
+      { url: tenant.erpWebhookUrl, apiKey: tenant.erpWebhookKey },
+      'tenant.owner_setup.resend',
+      { tenantId: tenant.id },
+    );
+    if (!result.ok) {
+      this.throwPosSetupError(tenant.id, result);
+    }
+
+    const setup = this.extractPosOwnerSetup(result.data);
+    if (!setup?.expiresAt) {
+      this.logger.warn(
+        `POS returned no valid owner setup link for tenant ${tenant.id}`,
+      );
+      throw new BadGatewayException(
+        'Respons Saji tidak valid: link setup tidak diterima',
+      );
+    }
+    const expiresAt = setup.expiresAt;
+
+    try {
+      await this.sendPosOwnerSetupEmail(tenant, setup.url, expiresAt);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(
+        `Failed to queue POS owner setup email for tenant ${tenant.id}: ${reason}`,
+      );
+      throw new InternalServerErrorException(
+        'Link setup Saji sudah dibuat ulang, tetapi email gagal dikirim. Silakan coba lagi.',
+      );
+    }
+
+    await this.auditLogService.log({
+      actorId,
+      tenantId: tenant.id,
+      action: AuditAction.TENANT_POS_SETUP_RESENT,
+      targetType: 'Tenant',
+      targetId: tenant.id,
+      metadata: {
+        ownerEmail: tenant.ownerEmail,
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+
+    return { expiresAt };
+  }
+
+  private throwPosSetupError(
+    tenantId: string,
+    result: Extract<WebhookDispatchResult, { ok: false }>,
+  ): never {
+    if (result.reason === 'HTTP_ERROR') {
+      switch (result.errorCode) {
+        case 'OWNER_PASSWORD_ALREADY_SET':
+          throw new BadRequestException(POS_OWNER_PASSWORD_ALREADY_SET_MESSAGE);
+        case 'OWNER_NOT_FOUND':
+          throw new BadRequestException('Akun owner tidak ditemukan di Saji');
+        case 'TENANT_NOT_FOUND':
+          throw new BadRequestException('Tenant belum terdaftar di Saji');
+        case 'UNSUPPORTED_EVENT':
+          throw new BadGatewayException(
+            'Versi Saji tenant ini belum mendukung kirim ulang link setup',
+          );
+        case 'INVALID_API_KEY':
+          throw new BadGatewayException(
+            'API key webhook Saji tenant ini ditolak',
+          );
+      }
+    }
+    this.logger.warn(
+      `Resend POS setup for tenant ${tenantId} failed: ${result.reason}${
+        result.statusCode ? ` (HTTP ${result.statusCode})` : ''
+      }`,
+    );
+    throw new BadGatewayException(
+      'Gagal menghubungi Saji. Silakan coba lagi nanti.',
+    );
+  }
+
+  private async sendPosOwnerSetupEmail(
+    tenant: Tenant,
+    setupUrl: string,
+    expiresAt: Date,
+  ): Promise<void> {
+    const { subject, html } = await this.emailTemplateRepository.render(
+      POS_OWNER_SETUP_TEMPLATE_SLUG,
+      {
+        ownerName: escapeHtml(tenant.ownerName),
+        businessName: escapeHtml(tenant.businessName),
+        setupUrl: escapeHtml(setupUrl),
+        expiresAt: escapeHtml(formatJakartaDateTime(expiresAt)),
+      },
+    );
+
+    // Tidak dicatat di tabel notifications: konten email memuat token
+    // rahasia yang tidak boleh terlihat admin lain (sama seperti undangan user).
+    const payload: EmailNotificationJobPayload = {
+      tenantId: tenant.id,
+      recipient: tenant.ownerEmail,
+      subject,
+      content: html,
+    };
+
+    await this.emailQueue.add(EMAIL_NOTIFICATION_JOB, payload, {
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 5000 },
+      // Jangan simpan job (berisi token) di Redis setelah selesai/gagal.
+      removeOnComplete: true,
+      removeOnFail: true,
+    });
+
+    this.logger.log(`POS owner setup email queued for tenant ${tenant.id}`);
   }
 
   /**

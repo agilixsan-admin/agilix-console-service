@@ -20,6 +20,7 @@ import { CreateEmailTemplatesTable1723144300000 } from '../migrations/1723144300
 import { AddPosSetupToWelcomeTemplate1723144400000 } from '../migrations/1723144400000-AddPosSetupToWelcomeTemplate';
 import { AddUserInvitations1723144500000 } from '../migrations/1723144500000-AddUserInvitations';
 import { UsersEmailUniqueAmongActive1723144600000 } from '../migrations/1723144600000-UsersEmailUniqueAmongActive';
+import { AddPosOwnerSetupTemplate1723144700000 } from '../migrations/1723144700000-AddPosOwnerSetupTemplate';
 
 dotenv.config();
 
@@ -52,6 +53,7 @@ export const AppDataSource = new DataSource({
     AddPosSetupToWelcomeTemplate1723144400000,
     AddUserInvitations1723144500000,
     UsersEmailUniqueAmongActive1723144600000,
+    AddPosOwnerSetupTemplate1723144700000,
   ],
   synchronize: false,
   logging: process.env.NODE_ENV === 'development',

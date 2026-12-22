@@ -1,4 +1,9 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bullmq';
 import { TenantService } from '../../src/service/modules/tenants/tenant.service';
@@ -363,6 +368,175 @@ describe('TenantService', () => {
         service.remove('nonexistent-id', TEST_USER_ID),
       ).rejects.toThrow(NotFoundException);
       expect(repository.softDelete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('resendPosSetup', () => {
+    const configured = () =>
+      buildTenant({
+        erpWebhookUrl: 'https://kopi.agilix.id/api/v1/webhooks/console',
+        erpWebhookKey: 'pos-key',
+      });
+    const setupUrl =
+      'https://kopi.agilix.id/auth/set-password?token=abc&x=1"<b>';
+
+    it('harus meminta link baru ke POS, mengirim email ke owner, dan mencatat audit log', async () => {
+      const tenant = configured();
+      repository.findById.mockResolvedValue(tenant);
+      webhookDispatcher.dispatchWithResult.mockResolvedValue({
+        ok: true,
+        statusCode: 200,
+        data: {
+          ownerSetupUrl: setupUrl,
+          expiresAt: '2026-12-25T07:30:00.000Z',
+        },
+      });
+
+      const result = await service.resendPosSetup(TEST_TENANT_ID, TEST_USER_ID);
+
+      expect(result).toEqual({
+        expiresAt: new Date('2026-12-25T07:30:00.000Z'),
+      });
+      expect(webhookDispatcher.dispatchWithResult).toHaveBeenCalledWith(
+        { url: tenant.erpWebhookUrl, apiKey: 'pos-key' },
+        'tenant.owner_setup.resend',
+        { tenantId: tenant.id },
+      );
+      const [slug, vars] = emailTemplateRepository.render.mock.calls[0] as [
+        string,
+        Record<string, string>,
+      ];
+      expect(slug).toBe('pos-owner-setup');
+      expect(vars.setupUrl).toBe(
+        'https://kopi.agilix.id/auth/set-password?token=abc&amp;x=1&quot;&lt;b&gt;',
+      );
+      expect(vars.expiresAt).toBe('25 Desember 2026 pukul 14.30');
+      expect(vars.ownerName).toBe(tenant.ownerName);
+      expect(emailQueue.add).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ recipient: tenant.ownerEmail }),
+        expect.objectContaining({ removeOnComplete: true, removeOnFail: true }),
+      );
+      expect(auditLogService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: TEST_USER_ID,
+          tenantId: tenant.id,
+          action: AuditAction.TENANT_POS_SETUP_RESENT,
+          targetType: 'Tenant',
+          targetId: tenant.id,
+        }),
+      );
+      // Link rahasia tidak boleh masuk audit log.
+      expect(JSON.stringify(auditLogService.log.mock.calls)).not.toContain(
+        'token=',
+      );
+    });
+
+    it('harus throw NotFoundException jika tenant tidak ada', async () => {
+      repository.findById.mockResolvedValue(null);
+
+      await expect(
+        service.resendPosSetup(TEST_TENANT_ID, TEST_USER_ID),
+      ).rejects.toThrow(NotFoundException);
+      expect(webhookDispatcher.dispatchWithResult).not.toHaveBeenCalled();
+    });
+
+    it('harus throw BadRequestException jika webhook tenant belum dikonfigurasi', async () => {
+      repository.findById.mockResolvedValue(
+        buildTenant({ erpWebhookUrl: null }),
+      );
+
+      await expect(
+        service.resendPosSetup(TEST_TENANT_ID, TEST_USER_ID),
+      ).rejects.toThrow(BadRequestException);
+      expect(webhookDispatcher.dispatchWithResult).not.toHaveBeenCalled();
+    });
+
+    it('harus throw BadRequestException jika tenant terkunci', async () => {
+      repository.findById.mockResolvedValue(
+        buildTenant({
+          status: TenantStatus.LOCKED,
+          erpWebhookUrl: 'https://x',
+          erpWebhookKey: 'k',
+        }),
+      );
+
+      await expect(
+        service.resendPosSetup(TEST_TENANT_ID, TEST_USER_ID),
+      ).rejects.toThrow(BadRequestException);
+      expect(webhookDispatcher.dispatchWithResult).not.toHaveBeenCalled();
+    });
+
+    it('harus throw BadRequestException jika owner sudah mengatur password Saji', async () => {
+      repository.findById.mockResolvedValue(configured());
+      webhookDispatcher.dispatchWithResult.mockResolvedValue({
+        ok: false,
+        reason: 'HTTP_ERROR',
+        statusCode: 409,
+        errorCode: 'OWNER_PASSWORD_ALREADY_SET',
+      });
+
+      await expect(
+        service.resendPosSetup(TEST_TENANT_ID, TEST_USER_ID),
+      ).rejects.toThrow(
+        new BadRequestException('Owner sudah mengatur password Saji'),
+      );
+      expect(emailQueue.add).not.toHaveBeenCalled();
+      expect(auditLogService.log).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ ok: false, reason: 'NETWORK_ERROR' }],
+      [{ ok: false, reason: 'HTTP_ERROR', statusCode: 500 }],
+      [{ ok: false, reason: 'INVALID_RESPONSE', statusCode: 200 }],
+      [{ ok: true, statusCode: 200, data: null }],
+      [
+        {
+          ok: true,
+          statusCode: 200,
+          data: {
+            ownerSetupUrl: 'javascript:alert(1)',
+            expiresAt: '2026-12-25',
+          },
+        },
+      ],
+      [
+        {
+          ok: true,
+          statusCode: 200,
+          data: { ownerSetupUrl: 'https://x/y', expiresAt: 'bukan-tanggal' },
+        },
+      ],
+    ])(
+      'harus throw BadGatewayException jika POS gagal / respons tidak valid (%j)',
+      async (dispatchResult) => {
+        repository.findById.mockResolvedValue(configured());
+        webhookDispatcher.dispatchWithResult.mockResolvedValue(dispatchResult);
+
+        await expect(
+          service.resendPosSetup(TEST_TENANT_ID, TEST_USER_ID),
+        ).rejects.toThrow(BadGatewayException);
+        expect(emailQueue.add).not.toHaveBeenCalled();
+        expect(auditLogService.log).not.toHaveBeenCalled();
+      },
+    );
+
+    it('harus throw InternalServerErrorException jika email gagal di-queue', async () => {
+      repository.findById.mockResolvedValue(configured());
+      webhookDispatcher.dispatchWithResult.mockResolvedValue({
+        ok: true,
+        statusCode: 200,
+        data: {
+          ownerSetupUrl: setupUrl,
+          expiresAt: '2026-12-25T07:30:00.000Z',
+        },
+      });
+      emailQueue.add.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(
+        service.resendPosSetup(TEST_TENANT_ID, TEST_USER_ID),
+      ).rejects.toThrow(InternalServerErrorException);
+      expect(auditLogService.log).not.toHaveBeenCalled();
     });
   });
 });

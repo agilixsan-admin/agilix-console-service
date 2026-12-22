@@ -9,6 +9,7 @@ export type WebhookEvent =
   | 'tenant.locked'
   | 'tenant.unlocked'
   | 'tenant.deleted'
+  | 'tenant.owner_setup.resend'
   | 'device.locked'
   | 'device.unlocked';
 
@@ -22,6 +23,28 @@ export interface WebhookPayload {
 export interface WebhookTarget {
   url: string;
   apiKey: string;
+}
+
+/**
+ * Hasil lengkap pemanggilan webhook (lihat dispatchWithResult).
+ *  - NOT_CONFIGURED: URL / API key tenant kosong, request tidak dikirim.
+ *  - HTTP_ERROR: POS merespons non-2xx (`errorCode` dari body jika ada).
+ *  - NETWORK_ERROR: timeout / koneksi gagal.
+ *  - INVALID_RESPONSE: respons 2xx tapi body bukan JSON object.
+ */
+export type WebhookDispatchResult =
+  | { ok: true; statusCode: number; data: Record<string, unknown> | null }
+  | {
+      ok: false;
+      reason:
+        'NOT_CONFIGURED' | 'HTTP_ERROR' | 'NETWORK_ERROR' | 'INVALID_RESPONSE';
+      statusCode?: number;
+      errorCode?: string;
+    };
+
+interface RawWebhookResponse {
+  statusCode: number;
+  body: string;
 }
 
 @Injectable()
@@ -56,32 +79,74 @@ export class WebhookDispatcherService {
     event: WebhookEvent,
     data: Record<string, unknown>,
   ): Promise<Record<string, unknown> | null> {
-    const body = await this.send(target, event, data);
-    if (body === null) return null;
+    const result = await this.dispatchWithResult(target, event, data);
+    return result.ok ? result.data : null;
+  }
 
-    const safeEvent = this.sanitizeEvent(event);
+  /**
+   * Seperti dispatchAndRead(), tapi mengembalikan detail kegagalan
+   * (alasan, status HTTP, `code` dari body error POS) supaya pemanggil bisa
+   * memetakan error ke pesan yang jelas. Tidak pernah throw.
+   */
+  async dispatchWithResult(
+    target: WebhookTarget,
+    event: WebhookEvent,
+    data: Record<string, unknown>,
+  ): Promise<WebhookDispatchResult> {
+    const response = await this.send(target, event, data);
+    if (response === 'NOT_CONFIGURED' || response === 'NETWORK_ERROR') {
+      return { ok: false, reason: response };
+    }
+
+    const parsed = this.parseJsonObject(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      const code = parsed?.code;
+      return {
+        ok: false,
+        reason: 'HTTP_ERROR',
+        statusCode: response.statusCode,
+        errorCode:
+          typeof code === 'string' ? code.substring(0, 100) : undefined,
+      };
+    }
+
+    if (!parsed) {
+      this.logger.warn(
+        `[Webhook] Invalid JSON response for event "${this.sanitizeEvent(event)}"`,
+      );
+      return {
+        ok: false,
+        reason: 'INVALID_RESPONSE',
+        statusCode: response.statusCode,
+      };
+    }
+
+    const responseData = parsed.data;
+    return {
+      ok: true,
+      statusCode: response.statusCode,
+      data: this.isPlainObject(responseData) ? responseData : null,
+    };
+  }
+
+  private parseJsonObject(body: string): Record<string, unknown> | null {
     try {
       const parsed: unknown = JSON.parse(body);
-      if (!this.isPlainObject(parsed)) return null;
-      const responseData = parsed.data;
-      return this.isPlainObject(responseData) ? responseData : null;
+      return this.isPlainObject(parsed) ? parsed : null;
     } catch {
-      this.logger.warn(
-        `[Webhook] Invalid JSON response for event "${safeEvent}"`,
-      );
       return null;
     }
   }
 
   /**
-   * Kirim webhook. Mengembalikan body respons (string) jika sukses 2xx,
-   * atau `null` jika di-skip / gagal. Tidak pernah throw.
+   * Kirim webhook. Mengembalikan status + body respons (2xx maupun non-2xx),
+   * atau alasan kegagalan jika di-skip / gagal terkirim. Tidak pernah throw.
    */
   private async send(
     target: WebhookTarget,
     event: WebhookEvent,
     data: Record<string, unknown>,
-  ): Promise<string | null> {
+  ): Promise<RawWebhookResponse | 'NOT_CONFIGURED' | 'NETWORK_ERROR'> {
     const safeEvent = this.sanitizeEvent(event);
     const safeUrl = (target.url ?? '')
       .replace(/[\r\n\t]/g, ' ')
@@ -91,14 +156,14 @@ export class WebhookDispatcherService {
       this.logger.debug(
         `[Webhook] erpWebhookUrl not set for this tenant, skipping event "${safeEvent}"`,
       );
-      return null;
+      return 'NOT_CONFIGURED';
     }
 
     if (!target.apiKey) {
       this.logger.warn(
         `[Webhook] erpWebhookKey not set for this tenant, skipping event "${safeEvent}"`,
       );
-      return null;
+      return 'NOT_CONFIGURED';
     }
 
     const payload: WebhookPayload = {
@@ -109,17 +174,26 @@ export class WebhookDispatcherService {
     };
 
     try {
-      const body = await this.sendRequest(target, payload);
-      this.logger.log(
-        `[Webhook] Event "${safeEvent}" dispatched to ${safeUrl}`,
-      );
-      return body;
+      const response = await this.sendRequest(target, payload);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        this.logger.log(
+          `[Webhook] Event "${safeEvent}" dispatched to ${safeUrl}`,
+        );
+      } else {
+        const detail = response.body
+          ? ` - Details: ${response.body.substring(0, 1000)}`
+          : '';
+        this.logger.warn(
+          `[Webhook] Failed to dispatch event "${safeEvent}" to ${safeUrl}: ERP returned HTTP ${response.statusCode}${detail}`,
+        );
+      }
+      return response;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       this.logger.warn(
         `[Webhook] Failed to dispatch event "${safeEvent}" to ${safeUrl}: ${msg}`,
       );
-      return null;
+      return 'NETWORK_ERROR';
     }
   }
 
@@ -139,7 +213,7 @@ export class WebhookDispatcherService {
   private sendRequest(
     target: WebhookTarget,
     payload: WebhookPayload,
-  ): Promise<string> {
+  ): Promise<RawWebhookResponse> {
     return new Promise((resolve, reject) => {
       const body = JSON.stringify(payload);
       const url = new URL(target.url);
@@ -168,16 +242,7 @@ export class WebhookDispatcherService {
           resData += chunk;
         });
         res.on('end', () => {
-          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-            resolve(resData);
-          } else {
-            const detail = resData ? ` - Details: ${resData}` : '';
-            reject(
-              new Error(
-                `ERP returned HTTP ${res.statusCode ?? 'unknown'}${detail}`,
-              ),
-            );
-          }
+          resolve({ statusCode: res.statusCode ?? 0, body: resData });
         });
       });
 

@@ -409,6 +409,9 @@ export function mockWebhookDispatcherService() {
   return {
     dispatch: jest.fn().mockResolvedValue(undefined),
     dispatchAndRead: jest.fn().mockResolvedValue(null),
+    dispatchWithResult: jest
+      .fn()
+      .mockResolvedValue({ ok: false, reason: 'NOT_CONFIGURED' }),
   };
 }
 

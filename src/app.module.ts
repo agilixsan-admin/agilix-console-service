@@ -41,6 +41,7 @@ import { CreateEmailTemplatesTable1723144300000 } from './migrations/17231443000
 import { AddPosSetupToWelcomeTemplate1723144400000 } from './migrations/1723144400000-AddPosSetupToWelcomeTemplate';
 import { AddUserInvitations1723144500000 } from './migrations/1723144500000-AddUserInvitations';
 import { UsersEmailUniqueAmongActive1723144600000 } from './migrations/1723144600000-UsersEmailUniqueAmongActive';
+import { AddPosOwnerSetupTemplate1723144700000 } from './migrations/1723144700000-AddPosOwnerSetupTemplate';
 import { RequestContextMiddleware } from './middlewares/request-context.middleware';
 import { HttpLoggerMiddleware } from './middlewares/http-logger.middleware';
 import { InvoiceModule } from './routes/modules/invoice.module';
@@ -150,6 +151,7 @@ const IS_TEST_ENV = process.env.NODE_ENV === 'test';
           AddPosSetupToWelcomeTemplate1723144400000,
           AddUserInvitations1723144500000,
           UsersEmailUniqueAmongActive1723144600000,
+          AddPosOwnerSetupTemplate1723144700000,
         ],
         synchronize: false,
         logging: config.get<boolean>('database.logging'),

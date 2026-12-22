@@ -172,6 +172,78 @@ describe('WebhookDispatcherService', () => {
     });
   });
 
+  describe('dispatchWithResult', () => {
+    it('harus mengembalikan ok + data pada respons 2xx', async () => {
+      handler = respondJson(200, { success: true, data: { a: 1 } });
+
+      await expect(
+        service.dispatchWithResult(
+          { url: baseUrl, apiKey: 'k' },
+          'tenant.owner_setup.resend',
+          { tenantId: 't-1' },
+        ),
+      ).resolves.toEqual({ ok: true, statusCode: 200, data: { a: 1 } });
+      const payload = JSON.parse(lastRequest?.body ?? '{}') as WebhookPayload;
+      expect(payload.event).toBe('tenant.owner_setup.resend');
+    });
+
+    it('harus mengembalikan status dan code error dari body non-2xx', async () => {
+      handler = respondJson(409, {
+        success: false,
+        message: 'Owner already set password',
+        code: 'OWNER_PASSWORD_ALREADY_SET',
+      });
+
+      await expect(
+        service.dispatchWithResult(
+          { url: baseUrl, apiKey: 'k' },
+          'tenant.owner_setup.resend',
+          {},
+        ),
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'HTTP_ERROR',
+        statusCode: 409,
+        errorCode: 'OWNER_PASSWORD_ALREADY_SET',
+      });
+      expect(warnSpy).toHaveBeenCalled();
+    });
+
+    it('harus membedakan NOT_CONFIGURED, NETWORK_ERROR, dan INVALID_RESPONSE', async () => {
+      await expect(
+        service.dispatchWithResult(
+          { url: '', apiKey: 'k' },
+          'tenant.owner_setup.resend',
+          {},
+        ),
+      ).resolves.toEqual({ ok: false, reason: 'NOT_CONFIGURED' });
+
+      await expect(
+        service.dispatchWithResult(
+          { url: 'http://127.0.0.1:1/webhook', apiKey: 'k' },
+          'tenant.owner_setup.resend',
+          {},
+        ),
+      ).resolves.toEqual({ ok: false, reason: 'NETWORK_ERROR' });
+
+      handler = (_req, _body, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end('not-json');
+      };
+      await expect(
+        service.dispatchWithResult(
+          { url: baseUrl, apiKey: 'k' },
+          'tenant.owner_setup.resend',
+          {},
+        ),
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'INVALID_RESPONSE',
+        statusCode: 200,
+      });
+    });
+  });
+
   describe('dispatch', () => {
     it('harus mengirim webhook dan resolve undefined pada respons 2xx', async () => {
       handler = respondJson(200, { success: true });
