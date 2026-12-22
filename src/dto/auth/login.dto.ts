@@ -8,6 +8,7 @@ import {
 import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { trim, trimLower } from '../../utils/transform.util';
+import { EMAIL_INVALID_MESSAGE } from '../../utils/password-policy';
 
 export class LoginDto {
   @ApiProperty({
@@ -15,7 +16,7 @@ export class LoginDto {
     description: 'User email address',
   })
   @IsNotEmpty()
-  @IsEmail({}, { message: 'email must be a valid email address' })
+  @IsEmail({}, { message: EMAIL_INVALID_MESSAGE })
   @MaxLength(255)
   @Transform(({ value }) => trimLower(value))
   email: string;

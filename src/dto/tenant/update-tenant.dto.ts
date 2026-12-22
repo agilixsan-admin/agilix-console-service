@@ -14,6 +14,7 @@ import { Transform } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PlanType } from '../../types/enums/plan-type.enum';
 import { trim, trimLower, trimStripHtml } from '../../utils/transform.util';
+import { EMAIL_INVALID_MESSAGE } from '../../utils/password-policy';
 
 export class UpdateTenantDto {
   @ApiPropertyOptional({
@@ -44,7 +45,7 @@ export class UpdateTenantDto {
     format: 'email',
   })
   @IsOptional()
-  @IsEmail()
+  @IsEmail({}, { message: EMAIL_INVALID_MESSAGE })
   @MaxLength(255)
   @Transform(({ value }) => trimLower(value))
   ownerEmail?: string;

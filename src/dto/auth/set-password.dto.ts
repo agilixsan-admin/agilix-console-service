@@ -1,7 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { trim } from '../../utils/transform.util';
+import {
+  IsPasswordPolicy,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+} from '../../utils/password-policy';
 
 export class SetPasswordDto {
   @ApiProperty({
@@ -15,15 +20,15 @@ export class SetPasswordDto {
   token: string;
 
   @ApiProperty({
-    description: 'Password baru (minimum 8 characters)',
+    description:
+      'Password baru: 8–128 karakter, wajib mengandung huruf, angka, dan simbol',
     example: 'Password123!',
-    minLength: 8,
-    maxLength: 128,
+    minLength: PASSWORD_MIN_LENGTH,
+    maxLength: PASSWORD_MAX_LENGTH,
   })
   @IsNotEmpty({ message: 'password is required' })
   @IsString({ message: 'password must be a string' })
-  @MinLength(8, { message: 'password must be at least 8 characters' })
-  @MaxLength(128, { message: 'password must not exceed 128 characters' })
+  @IsPasswordPolicy()
   @Transform(({ value }) => trim(value))
   password: string;
 }

@@ -1,5 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString, MinLength, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsNotEmpty, IsString } from 'class-validator';
+import { trim } from '../../utils/transform.util';
+import {
+  IsPasswordPolicy,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+} from '../../utils/password-policy';
 
 export class ResetPasswordDto {
   @ApiProperty({
@@ -12,13 +19,15 @@ export class ResetPasswordDto {
 
   @ApiProperty({
     example: 'NewSecretPass123!',
-    description: 'Password baru minimal 8 karakter',
-    minLength: 8,
-    maxLength: 100,
+    description:
+      'Password baru: 8–128 karakter, wajib mengandung huruf, angka, dan simbol',
+    minLength: PASSWORD_MIN_LENGTH,
+    maxLength: PASSWORD_MAX_LENGTH,
   })
   @IsString()
   @IsNotEmpty()
-  @MinLength(8, { message: 'newPassword must be at least 8 characters long' })
-  @MaxLength(100, { message: 'newPassword must not exceed 100 characters' })
+  @IsPasswordPolicy()
+  // Login men-trim password, jadi password baru juga di-trim agar tetap bisa dipakai login
+  @Transform(({ value }) => trim(value))
   newPassword: string;
 }
