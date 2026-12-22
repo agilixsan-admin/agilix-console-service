@@ -10,8 +10,13 @@ export interface EmailAttachment {
 }
 
 export interface EmailNotificationJobPayload {
-  notificationId: string;
-  tenantId: string;
+  /**
+   * Opsional: email non-tenant (mis. undangan user Console) tidak dicatat
+   * di tabel notifications karena tidak punya tenant dan kontennya memuat
+   * token rahasia. Tanpa notificationId, processor tidak update status.
+   */
+  notificationId?: string;
+  tenantId?: string;
   recipient: string;
   subject: string;
   content: string;

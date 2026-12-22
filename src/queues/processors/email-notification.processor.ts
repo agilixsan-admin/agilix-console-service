@@ -36,8 +36,11 @@ export class EmailNotificationProcessor extends WorkerHost {
 
   async process(job: Job<EmailNotificationJobPayload>): Promise<void> {
     const { notificationId, recipient, subject, content } = job.data;
+    const label = notificationId
+      ? `notification ${notificationId}`
+      : `job ${job.id ?? 'unknown'}`;
 
-    this.logger.log(`Sending email for notification ${notificationId}`);
+    this.logger.log(`Sending email for ${label}`);
 
     try {
       await this.transporter.sendMail({
@@ -56,19 +59,19 @@ export class EmailNotificationProcessor extends WorkerHost {
         })),
       });
 
-      await this.notificationService.markSent(notificationId);
+      if (notificationId) {
+        await this.notificationService.markSent(notificationId);
+      }
 
-      this.logger.log(
-        `Email sent successfully for notification ${notificationId}`,
-      );
+      this.logger.log(`Email sent successfully for ${label}`);
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Unknown error';
 
-      this.logger.error(
-        `Failed to send email for notification ${notificationId}: ${reason}`,
-      );
+      this.logger.error(`Failed to send email for ${label}: ${reason}`);
 
-      await this.notificationService.markFailed(notificationId, reason);
+      if (notificationId) {
+        await this.notificationService.markFailed(notificationId, reason);
+      }
 
       throw error;
     }
