@@ -407,6 +407,7 @@ export function mockDashboardPosDeviceRepository() {
 export function mockWebhookDispatcherService() {
   return {
     dispatch: jest.fn().mockResolvedValue(undefined),
+    dispatchAndRead: jest.fn().mockResolvedValue(null),
   };
 }
 

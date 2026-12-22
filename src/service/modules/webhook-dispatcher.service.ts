@@ -42,21 +42,63 @@ export class WebhookDispatcherService {
     event: WebhookEvent,
     data: Record<string, unknown>,
   ): Promise<void> {
-    const safeEvent = event.replace(/[\r\n\t]/g, ' ').substring(0, 100);
-    const safeUrl = target.url.replace(/[\r\n\t]/g, ' ').substring(0, 500);
+    await this.send(target, event, data);
+  }
+
+  /**
+   * Sama seperti dispatch(), tapi menunggu respons ERP dan mengembalikan
+   * object `data` dari body JSON respons 2xx.
+   * Tidak pernah throw — semua kegagalan (URL/key kosong, non-2xx, timeout,
+   * network error, JSON invalid) di-log dan menghasilkan `null`.
+   */
+  async dispatchAndRead(
+    target: WebhookTarget,
+    event: WebhookEvent,
+    data: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    const body = await this.send(target, event, data);
+    if (body === null) return null;
+
+    const safeEvent = this.sanitizeEvent(event);
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (!this.isPlainObject(parsed)) return null;
+      const responseData = parsed.data;
+      return this.isPlainObject(responseData) ? responseData : null;
+    } catch {
+      this.logger.warn(
+        `[Webhook] Invalid JSON response for event "${safeEvent}"`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Kirim webhook. Mengembalikan body respons (string) jika sukses 2xx,
+   * atau `null` jika di-skip / gagal. Tidak pernah throw.
+   */
+  private async send(
+    target: WebhookTarget,
+    event: WebhookEvent,
+    data: Record<string, unknown>,
+  ): Promise<string | null> {
+    const safeEvent = this.sanitizeEvent(event);
+    const safeUrl = (target.url ?? '')
+      .replace(/[\r\n\t]/g, ' ')
+      .substring(0, 500);
 
     if (!target.url) {
       this.logger.debug(
         `[Webhook] erpWebhookUrl not set for this tenant, skipping event "${safeEvent}"`,
       );
-      return;
+      return null;
     }
 
     if (!target.apiKey) {
       this.logger.warn(
         `[Webhook] erpWebhookKey not set for this tenant, skipping event "${safeEvent}"`,
       );
-      return;
+      return null;
     }
 
     const payload: WebhookPayload = {
@@ -67,22 +109,37 @@ export class WebhookDispatcherService {
     };
 
     try {
-      await this.sendRequest(target, payload);
+      const body = await this.sendRequest(target, payload);
       this.logger.log(
         `[Webhook] Event "${safeEvent}" dispatched to ${safeUrl}`,
       );
+      return body;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       this.logger.warn(
         `[Webhook] Failed to dispatch event "${safeEvent}" to ${safeUrl}: ${msg}`,
       );
+      return null;
     }
+  }
+
+  private sanitizeEvent(event: string): string {
+    return event.replace(/[\r\n\t]/g, ' ').substring(0, 100);
+  }
+
+  private isPlainObject(value: unknown): value is Record<string, unknown> {
+    return (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.getPrototypeOf(value) === Object.prototype
+    );
   }
 
   private sendRequest(
     target: WebhookTarget,
     payload: WebhookPayload,
-  ): Promise<void> {
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
       const body = JSON.stringify(payload);
       const url = new URL(target.url);
@@ -106,12 +163,13 @@ export class WebhookDispatcherService {
 
       const req = transport.request(options, (res) => {
         let resData = '';
+        res.setEncoding('utf8');
         res.on('data', (chunk) => {
           resData += chunk;
         });
         res.on('end', () => {
           if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-            resolve();
+            resolve(resData);
           } else {
             const detail = resData ? ` - Details: ${resData}` : '';
             reject(
