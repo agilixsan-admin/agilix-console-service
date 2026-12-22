@@ -36,6 +36,7 @@ import { CreatePosDevicesTable1723144000000 } from './migrations/1723144000000-C
 import { CreateNotificationsTable1723144100000 } from './migrations/1723144100000-CreateNotificationsTable';
 import { AddViewerRole1723144200000 } from './migrations/1723144200000-AddViewerRole';
 import { CreateEmailTemplatesTable1723144300000 } from './migrations/1723144300000-CreateEmailTemplatesTable';
+import { AddPosSetupToWelcomeTemplate1723144400000 } from './migrations/1723144400000-AddPosSetupToWelcomeTemplate';
 import { RequestContextMiddleware } from './middlewares/request-context.middleware';
 import { HttpLoggerMiddleware } from './middlewares/http-logger.middleware';
 import { InvoiceModule } from './routes/modules/invoice.module';
@@ -140,6 +141,7 @@ const IS_TEST_ENV = process.env.NODE_ENV === 'test';
           CreateNotificationsTable1723144100000,
           AddViewerRole1723144200000,
           CreateEmailTemplatesTable1723144300000,
+          AddPosSetupToWelcomeTemplate1723144400000,
         ],
         synchronize: false,
         logging: config.get<boolean>('database.logging'),

@@ -16,6 +16,7 @@ import { CreatePosDevicesTable1723144000000 } from '../migrations/1723144000000-
 import { CreateNotificationsTable1723144100000 } from '../migrations/1723144100000-CreateNotificationsTable';
 import { AddViewerRole1723144200000 } from '../migrations/1723144200000-AddViewerRole';
 import { CreateEmailTemplatesTable1723144300000 } from '../migrations/1723144300000-CreateEmailTemplatesTable';
+import { AddPosSetupToWelcomeTemplate1723144400000 } from '../migrations/1723144400000-AddPosSetupToWelcomeTemplate';
 
 dotenv.config();
 
@@ -44,6 +45,7 @@ export const AppDataSource = new DataSource({
     CreateNotificationsTable1723144100000,
     AddViewerRole1723144200000,
     CreateEmailTemplatesTable1723144300000,
+    AddPosSetupToWelcomeTemplate1723144400000,
   ],
   synchronize: false,
   logging: process.env.NODE_ENV === 'development',

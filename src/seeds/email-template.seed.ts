@@ -58,7 +58,7 @@ const templates = [
             <tr><td class="label">Berlaku Hingga</td><td>{{expiryDate}}</td></tr>
           </table>
           <hr class="divider" />
-          <p>Jika Anda memiliki pertanyaan atau membutuhkan bantuan, jangan ragu untuk menghubungi tim support kami.</p>
+          {{posSetupSection}}<p>Jika Anda memiliki pertanyaan atau membutuhkan bantuan, jangan ragu untuk menghubungi tim support kami.</p>
           <p>Salam,<br /><strong>Tim Agilix</strong></p>
         </td></tr>
         <tr><td class="footer-bar"></td></tr>
