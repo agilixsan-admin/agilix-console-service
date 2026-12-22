@@ -44,7 +44,10 @@ export class EmailNotificationProcessor extends WorkerHost {
 
     try {
       await this.transporter.sendMail({
-        from: `AGILIX.id" <${this.configService.get<string>('smtp.from')}>`,
+        from: {
+          name: 'AGILIX.id',
+          address: this.configService.get<string>('smtp.from') ?? '',
+        },
         to: recipient,
         subject,
         html: content,
