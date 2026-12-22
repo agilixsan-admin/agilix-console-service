@@ -19,6 +19,7 @@ import {
   bcryptConfig,
   cronConfig,
   erpConfig,
+  invitationConfig,
 } from './configs/config';
 import { validationSchema } from './configs/validation.schema';
 import { User } from './models/user.model';
@@ -28,6 +29,7 @@ import { Invoice } from './models/invoice.model';
 import { PosDevice } from './models/pos-device.model';
 import { Notification } from './models/notification.model';
 import { EmailTemplate } from './models/email-template.model';
+import { UserInvitation } from './models/user-invitation.model';
 import { CreateUsersTable1723143600000 } from './migrations/1723143600000-CreateUsersTable';
 import { CreateAuditLogsTable1723143700000 } from './migrations/1723143700000-CreateAuditLogsTable';
 import { CreateTenantsTable1723143800000 } from './migrations/1723143800000-CreateTenantsTable';
@@ -37,6 +39,7 @@ import { CreateNotificationsTable1723144100000 } from './migrations/172314410000
 import { AddViewerRole1723144200000 } from './migrations/1723144200000-AddViewerRole';
 import { CreateEmailTemplatesTable1723144300000 } from './migrations/1723144300000-CreateEmailTemplatesTable';
 import { AddPosSetupToWelcomeTemplate1723144400000 } from './migrations/1723144400000-AddPosSetupToWelcomeTemplate';
+import { AddUserInvitations1723144500000 } from './migrations/1723144500000-AddUserInvitations';
 import { RequestContextMiddleware } from './middlewares/request-context.middleware';
 import { HttpLoggerMiddleware } from './middlewares/http-logger.middleware';
 import { InvoiceModule } from './routes/modules/invoice.module';
@@ -69,6 +72,7 @@ const IS_TEST_ENV = process.env.NODE_ENV === 'test';
         bcryptConfig,
         cronConfig,
         erpConfig,
+        invitationConfig,
       ],
       validationSchema,
       validationOptions: {
@@ -131,6 +135,7 @@ const IS_TEST_ENV = process.env.NODE_ENV === 'test';
           PosDevice,
           Notification,
           EmailTemplate,
+          UserInvitation,
         ],
         migrations: [
           CreateUsersTable1723143600000,
@@ -142,6 +147,7 @@ const IS_TEST_ENV = process.env.NODE_ENV === 'test';
           AddViewerRole1723144200000,
           CreateEmailTemplatesTable1723144300000,
           AddPosSetupToWelcomeTemplate1723144400000,
+          AddUserInvitations1723144500000,
         ],
         synchronize: false,
         logging: config.get<boolean>('database.logging'),

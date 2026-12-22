@@ -53,3 +53,10 @@ export const erpConfig = registerAs('erp', () => ({
   // Timeout dalam ms untuk HTTP call ke ERP
   webhookTimeout: parseInt(process.env.ERP_WEBHOOK_TIMEOUT ?? '5000', 10),
 }));
+
+export const invitationConfig = registerAs('invitation', () => ({
+  // Base URL frontend Agilix Console — dipakai untuk link set password di email undangan
+  frontendUrl: process.env.CONSOLE_FRONTEND_URL || 'http://localhost:5173',
+  // Masa berlaku link undangan (jam)
+  expiresHours: parseInt(process.env.USER_INVITATION_EXPIRES_HOURS ?? '72', 10),
+}));

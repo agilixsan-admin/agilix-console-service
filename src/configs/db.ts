@@ -8,6 +8,7 @@ import { Invoice } from '../models/invoice.model';
 import { PosDevice } from '../models/pos-device.model';
 import { Notification } from '../models/notification.model';
 import { EmailTemplate } from '../models/email-template.model';
+import { UserInvitation } from '../models/user-invitation.model';
 import { CreateUsersTable1723143600000 } from '../migrations/1723143600000-CreateUsersTable';
 import { CreateAuditLogsTable1723143700000 } from '../migrations/1723143700000-CreateAuditLogsTable';
 import { CreateTenantsTable1723143800000 } from '../migrations/1723143800000-CreateTenantsTable';
@@ -17,6 +18,7 @@ import { CreateNotificationsTable1723144100000 } from '../migrations/17231441000
 import { AddViewerRole1723144200000 } from '../migrations/1723144200000-AddViewerRole';
 import { CreateEmailTemplatesTable1723144300000 } from '../migrations/1723144300000-CreateEmailTemplatesTable';
 import { AddPosSetupToWelcomeTemplate1723144400000 } from '../migrations/1723144400000-AddPosSetupToWelcomeTemplate';
+import { AddUserInvitations1723144500000 } from '../migrations/1723144500000-AddUserInvitations';
 
 dotenv.config();
 
@@ -35,6 +37,7 @@ export const AppDataSource = new DataSource({
     PosDevice,
     Notification,
     EmailTemplate,
+    UserInvitation,
   ],
   migrations: [
     CreateUsersTable1723143600000,
@@ -46,6 +49,7 @@ export const AppDataSource = new DataSource({
     AddViewerRole1723144200000,
     CreateEmailTemplatesTable1723144300000,
     AddPosSetupToWelcomeTemplate1723144400000,
+    AddUserInvitations1723144500000,
   ],
   synchronize: false,
   logging: process.env.NODE_ENV === 'development',

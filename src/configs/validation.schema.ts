@@ -66,4 +66,10 @@ export const validationSchema = Joi.object({
   ERP_WEBHOOK_URL: Joi.string().uri().allow('').default(''),
   ERP_WEBHOOK_API_KEY: Joi.string().allow('').default(''),
   ERP_WEBHOOK_TIMEOUT: Joi.number().integer().default(5000),
+
+  // Undangan user — link set password dikirim via email
+  CONSOLE_FRONTEND_URL: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .default('http://localhost:5173'),
+  USER_INVITATION_EXPIRES_HOURS: Joi.number().integer().min(1).default(72),
 });
